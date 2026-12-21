@@ -2,6 +2,7 @@
    GROQ_API_KEY (or LLM_API_KEY + LLM_BASE_URL), LLM_MODEL (optional), APP_PASSWORD (optional), MAX_QUESTIONS (optional)."""
 import os, tempfile, time
 from pathlib import Path
+import openai
 import pandas as pd
 import streamlit as st
 import ingest
@@ -91,8 +92,10 @@ if (ask or ss.pop("run_now", False)) and ss.q.strip():
                 res = run_sql(ss.db_path, sql) if sql else {"error": "No solved example is close to that question. Add an AI key, or write SQL below."}
                 sql = sql or "SELECT 1"
             ss.last = dict(sql=sql, res=res, mode=mode, secs=time.time() - t0); ss.rev += 1
+        except openai.OpenAIError as e:
+            st.error(f"The AI service returned an error ({type(e).__name__}): {e}. Check the API key and model name in the app secrets.")
         except Exception as e:
-            st.error(f"The AI service returned an error: {e}. Check the API key and model name in the app secrets.")
+            st.error(f"Something went wrong ({type(e).__name__}): {e}")
 
 def show(res):
     if "error" in res: st.error("The query failed: " + res["error"])
