@@ -1,0 +1,70 @@
+# Editable knowledge the RAG layer retrieves from. Add glossary terms and verified Q->SQL pairs over time.
+tables:
+  departments: "One row per department: HOD, faculty/staff counts, programmes, year established, accreditation."
+  student_counts: "Students per department, academic_year (e.g. '2025-26') and level UG/PG."
+  admissions: "Sanctioned intake vs actual admitted per department, year, level. Fill rate = actual_admitted/sanctioned_intake."
+  audit_sections: "The 10 audit sections: Curriculum, Faculty Resources, Infrastructure, Financial Resources and Management, Learning and Teaching, Extended Curricular Engagements, Governance and Administration, Student Outcomes, Research and Innovation Outcomes, Sustainability Outcomes."
+  audit_parameters: "The audit checklist (79 parameters) identified by (section_no, sl_no). Use this to find which param_id answers a topic (NPTEL, FDP, patents, MOUs...)."
+  audit_responses: "A department's answer to each parameter for an audit year: quantitative_data (free text like 'FDP: 12 NPTEL: 5'), details, available (Y/N/Partial), reference_link, evaluator_remarks."
+  response_metrics: "Numbers parsed from quantitative_data: metric name + numeric value per dept/audit_year/param_id. Use for sums, averages, rankings. Names like 'Professors/R' mean Required, 'Professors/A' mean Available."
+  result_pass_pct: "Semester-wise pass percentage per department, UG/PG."
+  placement_summary: "Year-wise placement: eligible, placed, pct_placed, companies_visited, highest/average CTC in LPA."
+  best_practices: "Best practices listed by each department."
+  audit_summary: "Previous ATR availability and auditor observations."
+  v_responses: "raw audit answers (text, Y/N/Partial, remarks)"
+  v_metrics: "raw numbers parsed from audit answers"
+  v_placement: "placements and CTC in LPA"
+  v_admissions: "intake vs admitted"
+  v_student_counts: "student numbers"
+  v_pass_pct: "semester pass %"
+  v_best_practices: "best practices text"
+  v_department_summary: "one row per department; headline numbers"
+  v_faculty_adequacy: "required vs available faculty; cadre incl. 'TOTAL'"
+  v_budget: "Rs amounts and utilisation_pct"
+  v_fdp_nptel: "FDP and NPTEL counts"
+glossary:
+  IQAC: Internal Quality Assurance Cell
+  FCD: First Class with Distinction
+  FC: First Class
+  SC: Second Class
+  CIE: Continuous Internal Evaluation
+  CO/PO/PSO: Course Outcomes / Programme Outcomes / Programme Specific Outcomes
+  FDP: Faculty Development Programme
+  NPTEL/SWAYAM/MOOC: online certification courses; counted under Curriculum item 4 and Faculty item 5
+  BoS: Board of Studies
+  SFR: Student Faculty Ratio (Learning and Teaching item 3)
+  SSS: Student Satisfaction Survey
+  ATR: Action Taken Report
+  CTC / LPA: Cost to company / lakhs per annum (Indian salary units)
+  NBA / NAAC: accreditation bodies
+  UG / PG: undergraduate / postgraduate
+  R / A: Required / Available (faculty adequacy)
+  HOD: Head of Department
+  CoE: Centre of Excellence
+  KSCST: Karnataka State Council for Science and Technology
+  academic_year: format 'YYYY-YY', e.g. '2025-26'. audit_year is the year of the audit cycle, same format.
+examples:
+  - q: Which department has the highest placement percentage in 2024-25?
+    sql: "SELECT department, pct_placed FROM v_placement WHERE academic_year='2024-25' AND level='UG' ORDER BY pct_placed DESC LIMIT 1"
+  - q: What was the highest CTC offered to CSE students in 2024-25?
+    sql: "SELECT highest_ctc_lpa FROM v_placement WHERE department='CSE' AND academic_year='2024-25' AND level='UG'"
+  - q: Total FDPs attended by faculty across all departments
+    sql: "SELECT SUM(fdp) AS total_fdp FROM v_fdp_nptel"
+  - q: Which department has the most NPTEL certifications?
+    sql: "SELECT department, nptel FROM v_fdp_nptel ORDER BY nptel DESC LIMIT 1"
+  - q: Compare faculty required vs available by department
+    sql: "SELECT department, required, available, shortfall FROM v_faculty_adequacy WHERE cadre='TOTAL'"
+  - q: Which departments did not fill their UG sanctioned intake in 2025-26?
+    sql: "SELECT department, sanctioned_intake, actual_admitted FROM v_admissions WHERE academic_year='2025-26' AND level='UG' AND actual_admitted < sanctioned_intake"
+  - q: Which parameters are only partially available in CSE?
+    sql: "SELECT section, sl_no, parameter_text FROM v_responses WHERE department='CSE' AND available='Partial'"
+  - q: Budget utilisation percentage by department
+    sql: "SELECT department, utilisation_pct FROM v_budget ORDER BY utilisation_pct DESC"
+  - q: Total allocated budget across all departments
+    sql: "SELECT SUM(allocated) AS total_allocated FROM v_budget"
+  - q: Average UG pass percentage by department
+    sql: "SELECT department, ROUND(AVG(pass_pct),1) AS avg_pass FROM v_pass_pct WHERE level='UG' GROUP BY department"
+  - q: Students per faculty by department
+    sql: "SELECT department, ROUND(1.0*latest_students/faculty_count,1) AS students_per_faculty FROM v_department_summary"
+  - q: List the best practices of ISE
+    sql: "SELECT sl_no, description FROM v_best_practices WHERE department='ISE'"

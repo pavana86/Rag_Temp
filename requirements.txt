@@ -1,0 +1,6 @@
+streamlit>=1.50
+openai>=1.0
+pyyaml
+pandas
+xlrd>=2.0.1
+openpyxl

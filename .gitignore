@@ -1,0 +1,7 @@
+secrets.toml
+__pycache__/
+*.pyc
+iqac.db
+sql_cache.json
+env/
+.env
