@@ -43,6 +43,10 @@ class SchemaRAG:
         self.schema_index = BM25(docs)
         rows = self.db.execute("SELECT param_id, section_no, sl_no, parameter_text FROM audit_parameters").fetchall()
         self.param_index = BM25([{"text": r[3], "row": r} for r in rows])
+        self._compact = self._build_compact()
+        self._known = {n.lower() for (n,) in self.db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+        self._depts = [x[0] for x in self.db.execute("SELECT name FROM departments ORDER BY name")]
+        self.db.close(); self.db = None      # in-memory only from here on (thread-safe, cache-friendly)
 
     def search_schema(self, query, k=6):
         hits = self.schema_index.search(query, k)
@@ -53,7 +57,7 @@ class SchemaRAG:
         return [{"param_id": h["row"][0], "section_no": h["row"][1], "sl_no": h["row"][2],
                  "parameter_text": h["row"][3]} for h in hits]
 
-    def compact_schema(self):
+    def _build_compact(self):
         """Views only (+ departments): the model never needs raw tables or joins. One short hint per view."""
         lines = []
         for (t,) in self.db.execute("SELECT name FROM sqlite_master WHERE type='view' OR name='departments' ORDER BY type DESC, name"):
@@ -62,8 +66,8 @@ class SchemaRAG:
             lines.append(f"{t}({cols})" + (f"  -- {hint}" if hint else ""))
         return "\n".join(lines)
 
-    def known_tables(self):
-        return {n.lower() for (n,) in self.db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+    def compact_schema(self): return self._compact
+    def known_tables(self): return self._known
 
     def top_examples(self, q, k=3):
         """Closest verified examples, most similar LAST (nearest the question)."""
@@ -73,5 +77,4 @@ class SchemaRAG:
     def top_glossary(self, q, k=3):
         return "\n".join(h["show"] for h in [h for h in self.schema_index.search(q, 30) if h["kind"] == "glossary"][:k])
 
-    def list_departments(self):
-        return [r[0] for r in self.db.execute("SELECT name FROM departments ORDER BY name")]
+    def list_departments(self): return self._depts
