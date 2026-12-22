@@ -1,5 +1,6 @@
 
 """IQAC audit Q&A: hosted text-to-SQL demo."""
+
 import os
 import tempfile
 import time
@@ -67,18 +68,21 @@ if pw and not st.session_state.get("ok"):
     st.stop()
 
 
+# ---- agent caching ----
+
 @st.cache_resource(show_spinner=False)
 def get_agent(db_path, db_version):
     """
-    Cache one in-memory agent per database version.
+    Cache one agent per database version.
 
-    db_version is passed as a cache key so replacing a database
-    at the same path creates a fresh agent.
+    The agent retains in-memory schema information.
+    It must not retain a live SQLite connection.
     """
     return SqlAgent(db_path)
 
 
 def current_db_version(db_path):
+
     path = Path(db_path).expanduser().resolve()
     stat = path.stat()
 
@@ -88,6 +92,8 @@ def current_db_version(db_path):
         stat.st_size
     )
 
+
+# ---- AI client ----
 
 def make_chat():
 
@@ -113,6 +119,8 @@ def make_chat():
     return chat
 
 
+# ---- session state ----
+
 ss = st.session_state
 
 ss.setdefault(
@@ -131,6 +139,8 @@ ss.setdefault("rev", 0)
 ss.setdefault("q", "")
 
 
+# ---- page heading ----
+
 st.title("IQAC audit Q&A")
 
 st.write(
@@ -139,7 +149,7 @@ st.write(
 )
 
 
-# ---- data ----
+# ---- data upload ----
 
 st.caption(f"Data: **{ss.db_label}**")
 
@@ -202,7 +212,8 @@ with st.expander("Use my own filled IQAC workbook instead"):
         except Exception as e:
 
             st.error(
-                f"Could not read those files: {e}"
+                f"Could not read those files: "
+                f"{type(e).__name__}: {e}"
             )
 
     if st.button("Back to demo data"):
@@ -216,7 +227,7 @@ with st.expander("Use my own filled IQAC workbook instead"):
         ss.last = None
 
 
-# ---- agent ----
+# ---- initialise agent ----
 
 db_path = str(
     Path(ss.db_path).expanduser().resolve()
@@ -249,9 +260,10 @@ if not API_KEY:
     )
 
 
-# ---- ask ----
+# ---- ask questions ----
 
 def pick(text):
+
     ss.q = text
     ss.run_now = True
 
@@ -270,23 +282,44 @@ ask = st.button(
     type="primary"
 )
 
-examples = [
-    h["q"]
-    for h in agent.rag.schema_index.docs
-    if h["kind"] == "example"
-][:5]
 
-for example in examples:
+# ---- safely load example questions ----
+
+examples = []
+
+for h in agent.rag.schema_index.docs:
+
+    if not isinstance(h, dict):
+        continue
+
+    if h.get("kind") != "example":
+        continue
+
+    question = h.get("q")
+
+    if isinstance(question, str) and question.strip():
+        examples.append(question.strip())
+
+examples = list(dict.fromkeys(examples))[:5]
+
+
+# ---- example buttons ----
+
+for i, example in enumerate(examples):
 
     st.button(
         example,
         on_click=pick,
         args=(example,),
-        key="ex_" + example
+        key=f"ex_{i}"
     )
 
 
-if (ask or ss.pop("run_now", False)) and ss.q.strip():
+# ---- execute question ----
+
+run_now = ss.pop("run_now", False)
+
+if (ask or run_now) and ss.q.strip():
 
     q = ss.q.strip()
 
@@ -318,18 +351,24 @@ if (ask or ss.pop("run_now", False)) and ss.q.strip():
             else:
 
                 sql, matched = agent.offline(q)
+
                 mode = "offline"
 
-                res = (
-                    run_sql(db_path, sql)
-                    if sql
-                    else {
+                if sql:
+
+                    res = run_sql(
+                        db_path,
+                        sql
+                    )
+
+                else:
+
+                    res = {
                         "error": (
                             "No solved example is close to that question. "
                             "Add an AI key, or write SQL below."
                         )
                     }
-                )
 
                 sql = sql or "SELECT 1"
 
@@ -358,15 +397,22 @@ if (ask or ss.pop("run_now", False)) and ss.q.strip():
             )
 
 
+# ---- display results ----
+
 def show(res):
+
+    if not isinstance(res, dict):
+
+        st.error("Invalid query result.")
+        return
 
     if "error" in res:
 
         st.error(
-            "The query failed: " + res["error"]
+            "The query failed: " + str(res["error"])
         )
 
-    elif not res["rows"]:
+    elif not res.get("rows"):
 
         st.warning(
             "The query ran but returned no rows."
@@ -382,6 +428,11 @@ def show(res):
             width="stretch",
             hide_index=True
         )
+
+        if res.get("truncated"):
+            st.warning(
+                f"Only the first {len(res['rows'])} rows are displayed."
+            )
 
 
 if ss.last:
@@ -404,6 +455,8 @@ if ss.last:
         )
 
         ss.last["sql"] = edited
+
+        ss.rev += 1
 
     st.subheader("Result")
 
