@@ -81,15 +81,26 @@ def get_agent(db_path, db_version):
     return SqlAgent(db_path)
 
 
-def current_db_version(db_path):
+def current_db_version(path):
+    db_path = Path(path).expanduser().resolve()
+    db_stat = db_path.stat()
 
-    path = Path(db_path).expanduser().resolve()
-    stat = path.stat()
+    yaml_path = Path(__file__).resolve().parent / "semantic_layer.yaml"
+
+    if yaml_path.exists():
+        yaml_stat = yaml_path.stat()
+        yaml_version = (
+            yaml_stat.st_mtime_ns,
+            yaml_stat.st_size,
+        )
+    else:
+        yaml_version = (0, 0)
 
     return (
-        str(path),
-        stat.st_mtime_ns,
-        stat.st_size
+        str(db_path),
+        db_stat.st_mtime_ns,
+        db_stat.st_size,
+        *yaml_version,
     )
 
 
