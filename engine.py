@@ -1,5 +1,6 @@
 
 """Path-parameterised engine for the hosted app."""
+
 import difflib
 import re
 import sqlite3
@@ -7,14 +8,25 @@ from pathlib import Path
 
 from retriever import SchemaRAG
 
+
 MAX_ROWS = 200
 
 
+# ---- SQL execution ----
+
 def run_sql(db_path, sql):
-    """Execute one read-only SELECT/WITH query and always close the connection."""
+    """
+    Execute one read-only SELECT/WITH query.
+
+    Every connection is created and closed inside this function.
+    No SQLite connection is shared between Streamlit threads.
+    """
 
     if not isinstance(sql, str) or not sql.strip():
-        return {"error": "Please enter a SQL query."}
+
+        return {
+            "error": "Please enter a SQL query."
+        }
 
     s = sql.strip()
 
@@ -23,7 +35,11 @@ def run_sql(db_path, sql):
         s = s[:-1].rstrip()
 
     # Reject non-read queries and multiple statements.
-    if not re.match(r"(?is)^\s*(select|with)\b", s) or ";" in s:
+    if (
+        not re.match(r"(?is)^\s*(select|with)\b", s)
+        or ";" in s
+    ):
+
         return {
             "error": "Only a single SELECT/WITH statement is allowed."
         }
@@ -31,7 +47,9 @@ def run_sql(db_path, sql):
     con = None
 
     try:
+
         db_file = Path(db_path).expanduser().resolve()
+
         db_uri = db_file.as_uri() + "?mode=ro"
 
         con = sqlite3.connect(
@@ -45,11 +63,16 @@ def run_sql(db_path, sql):
         cur = con.execute(s)
 
         if cur.description is None:
+
             return {
                 "error": "The SQL statement did not return a result set."
             }
 
-        cols = [c[0] for c in cur.description]
+        cols = [
+            c[0]
+            for c in cur.description
+        ]
+
         rows = cur.fetchmany(MAX_ROWS + 1)
 
         return {
@@ -59,14 +82,21 @@ def run_sql(db_path, sql):
         }
 
     except Exception as e:
-        return {"error": str(e)}
+
+        return {
+            "error": str(e)
+        }
 
     finally:
+
         if con is not None:
             con.close()
 
 
+# ---- SQL extraction ----
+
 def extract_sql(text):
+
     if not isinstance(text, str):
         return ""
 
@@ -76,25 +106,39 @@ def extract_sql(text):
         re.S | re.I
     )
 
-    return (m.group(1) if m else text).strip().rstrip(";").strip()
+    return (
+        m.group(1) if m else text
+    ).strip().rstrip(";").strip()
 
+
+# ---- tokenisation ----
 
 def tok(s):
-    return re.findall(r"[a-z0-9]+", s.lower())
 
+    return re.findall(
+        r"[a-z0-9]+",
+        str(s).lower()
+    )
+
+
+# ---- SQL agent ----
 
 class SqlAgent:
 
     def __init__(self, db_path):
+
         self.db_path = str(
             Path(db_path).expanduser().resolve()
         )
 
-        # SchemaRAG loads its data into memory and closes
-        # its SQLite connection during initialization.
+        # SchemaRAG must load and close its own connection.
+        # The agent stores only in-memory retrieval data.
         self.rag = SchemaRAG(self.db_path)
 
+    # ---- prompt construction ----
+
     def build_prompt(self, q):
+
         rag = self.rag
 
         params = "; ".join(
@@ -116,6 +160,8 @@ Question: {q}
 ```sql
 """
 
+    # ---- repair table names ----
+
     def repair_sql(self, sql):
 
         known = (
@@ -131,6 +177,7 @@ Question: {q}
         )
 
         def fix(m):
+
             n = m.group(2)
 
             if n.lower() in known:
@@ -163,8 +210,15 @@ Question: {q}
             sql
         )
 
+    # ---- AI SQL generation ----
+
     def generate_sql(self, question, chat, retries=2):
-        """chat(messages) -> str. Returns (sql, result, n_llm_calls)."""
+        """
+        chat(messages) -> str.
+
+        Returns:
+            sql, result, number_of_model_calls
+        """
 
         msgs = [
             {
@@ -174,20 +228,32 @@ Question: {q}
         ]
 
         calls = 0
+
         sql = ""
-        res = {"error": "The model did not return SQL."}
+
+        res = {
+            "error": "The model did not return SQL."
+        }
 
         for _ in range(retries + 1):
 
             sql = self.repair_sql(
-                extract_sql(chat(msgs))
+                extract_sql(
+                    chat(msgs)
+                )
             )
 
             calls += 1
 
-            res = run_sql(self.db_path, sql)
+            res = run_sql(
+                self.db_path,
+                sql
+            )
 
-            if "error" not in res and res["rows"]:
+            if (
+                "error" not in res
+                and res["rows"]
+            ):
                 break
 
             why = res.get("error") or (
@@ -211,34 +277,68 @@ Question: {q}
 
         return sql, res, calls
 
+    # ---- offline mode ----
+
     def offline(self, question):
-        """Closest solved example + department/year/level slot filling."""
+        """
+        Closest solved example + department/year/level slot filling.
+
+        Invalid or incomplete example records are ignored.
+        """
 
         qt = set(tok(question))
+
         best = None
         score = 0.0
 
         for h in self.rag.schema_index.docs:
 
-            if h["kind"] != "example":
+            if not isinstance(h, dict):
                 continue
 
-            et = tok(h["q"])
+            if h.get("kind") != "example":
+                continue
+
+            example_question = h.get("q")
+            example_sql = h.get("sql")
+
+            # Skip malformed examples.
+            if (
+                not isinstance(example_question, str)
+                or not example_question.strip()
+            ):
+                continue
+
+            if (
+                not isinstance(example_sql, str)
+                or not example_sql.strip()
+            ):
+                continue
+
+            et = tok(example_question)
+
+            if not et:
+                continue
 
             sc = sum(
-                t in qt for t in et
+                t in qt
+                for t in et
             ) / (
                 (len(et) * len(qt)) ** 0.5 or 1
             )
 
             if sc > score:
+
                 best = h
                 score = sc
 
         if not best or score < 0.3:
+
             return None, None
 
         sql = best["sql"]
+
+        # ---- department filter ----
 
         department = next(
             (
@@ -254,6 +354,7 @@ Question: {q}
         )
 
         if department:
+
             sql = re.sub(
                 r"(?i)department\s*=\s*'[^']*'",
                 lambda _: (
@@ -264,12 +365,15 @@ Question: {q}
                 sql
             )
 
+        # ---- academic year filter ----
+
         year = re.search(
             r"\b20\d\d-\d\d\b",
             question
         )
 
         if year:
+
             sql = re.sub(
                 r"(?i)(academic_year|audit_year)\s*=\s*'\d{4}-\d{2}'",
                 lambda m: (
@@ -278,10 +382,13 @@ Question: {q}
                 sql
             )
 
+        # ---- PG filter ----
+
         if (
             re.search(r"\bpg\b", question, re.I)
             and not re.search(r"\bug\b", question, re.I)
         ):
+
             sql = re.sub(
                 r"(?i)level\s*=\s*'UG'",
                 "level='PG'",
